@@ -123,7 +123,7 @@ func (s *Server) GetMyDay(w http.ResponseWriter, r *http.Request, params api.Get
 
 // GetCDR returns one finished call with everything it left behind.
 func (s *Server) GetCDR(w http.ResponseWriter, r *http.Request, callID uuid.UUID) {
-	cdr, err := s.ledger.GetCDR(r.Context(), callID)
+	cdr, err := s.ledger.GetCDRDetail(r.Context(), callID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			writeError(w, http.StatusNotFound, CodeNotFound, "no such call", nil)

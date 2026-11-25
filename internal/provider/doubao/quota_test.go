@@ -109,3 +109,23 @@ func TestATurnsUsageIsCounted(t *testing.T) {
 		t.Errorf("the meter heard %v, want [2321]", tokens)
 	}
 }
+
+func TestTokenUsagePreservesMissingAndSumsReportedTurns(t *testing.T) {
+	s := &Session{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s.onWireResponseDone(&wireEvent{})
+	if _, ok := s.TokenUsage(); ok {
+		t.Fatal("a response without usage was reported as zero usage")
+	}
+	report := func(usage wireUsage) {
+		s.onWireResponseDone(&wireEvent{Response: &wireResponse{Usage: &usage}})
+	}
+	report(wireUsage{})
+	if got, ok := s.TokenUsage(); !ok || got.TotalTokens != 0 {
+		t.Fatalf("reported zero usage = %+v, %t", got, ok)
+	}
+	report(wireUsage{InputTokens: 10, OutputTokens: 2, TotalTokens: 12})
+	report(wireUsage{InputTokens: 5, OutputTokens: 3, TotalTokens: 8})
+	if got, ok := s.TokenUsage(); !ok || got.InputTokens != 15 || got.OutputTokens != 5 || got.TotalTokens != 20 {
+		t.Fatalf("reported usage = %+v, %t; want input 15, output 5, total 20", got, ok)
+	}
+}

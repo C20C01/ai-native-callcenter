@@ -525,6 +525,7 @@ func (o *Orchestrator) runCall(ctx context.Context, dialog *voice.Dialog) error 
 	}
 	actions.session = session
 	session.ledgerCallID = ledgerCallID
+	session.setNoInputTimeout(time.Duration(engine.NoInputTimeoutSec()) * time.Second)
 
 	o.mu.Lock()
 	if call := o.calls[dialog.SIPCallID]; call != nil {
@@ -534,6 +535,9 @@ func (o *Orchestrator) runCall(ctx context.Context, dialog *voice.Dialog) error 
 
 	if err := session.Start(ctx); err != nil {
 		return err
+	}
+	if reporter, ok := model.(provider.TokenUsageReporter); ok {
+		defer o.saveTokenUsage(session, reporter, ledgerCallID, profile.Name, log)
 	}
 	obs.OutboundSessionReady(ledgerCallID, time.Now())
 	// The session runs. From here the bot owns the row of a call it keeps, and
@@ -562,6 +566,26 @@ func (o *Orchestrator) runCall(ctx context.Context, dialog *voice.Dialog) error 
 	// will never hear it, and the caller's channel is gone with the call.
 	actions.disarm()
 	return nil
+}
+
+// saveTokenUsage runs for every AI leg, including calls handed off to an agent.
+func (o *Orchestrator) saveTokenUsage(session *Session, reporter provider.TokenUsageReporter, callID uuid.UUID, name string, log *slog.Logger) {
+	ledger, ok := o.cfg.Ledger.(interface {
+		SaveCallTokenUsage(context.Context, uuid.UUID, string, int64, int64, int64) error
+	})
+	if !ok || callID == uuid.Nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	session.Close(ctx)
+	usage, reported := reporter.TokenUsage()
+	if !reported {
+		return
+	}
+	if err := ledger.SaveCallTokenUsage(ctx, callID, name, usage.InputTokens, usage.OutputTokens, usage.TotalTokens); err != nil {
+		log.Error("could not store call token usage", "error", err)
+	}
 }
 
 // sessionConfigFor is everything the model needs before it hears anything: who
@@ -1527,6 +1551,7 @@ func (o *Orchestrator) closeToolBatch(batch *toolBatch, spoke bool, words string
 func (o *Orchestrator) enterPhase(moved string, session *Session,
 	runtime *flow.Runtime, actions *callActions, log *slog.Logger) {
 
+	session.setNoInputTimeout(time.Duration(runtime.Engine().NoInputTimeoutSec()) * time.Second)
 	// The call has left the entry phase: the opening is not owed any more.
 	session.clearOpeningOwed()
 	if err := session.Reinstruct(runtime.Instructions()); err != nil {

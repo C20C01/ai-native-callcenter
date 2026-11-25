@@ -46,6 +46,12 @@ function CallDetail() {
   const startFormat = new Intl.DateTimeFormat(i18n.language, {
     dateStyle: 'medium', timeStyle: 'medium',
   })
+  const usage = cdr.tech?.aiTokenUsage
+  const totalTokens = typeof usage === 'object' && usage !== null && 'totalTokens' in usage
+    ? usage.totalTokens
+    : undefined
+  const hasBot = cdr.botSec > 0 || cdr.legs?.some((leg) => leg.kind === 'BOT')
+  const numbers = new Intl.NumberFormat(i18n.language)
 
   return (
     <>
@@ -85,6 +91,11 @@ function CallDetail() {
             <Fact label={t('cdr.billTime')}>
               <span className="tabular">{formatDuration(cdr.billSec)}</span>
             </Fact>
+            {typeof totalTokens === 'number' ? (
+              <Fact label={t('cdr.totalTokens')}>{numbers.format(totalTokens)}</Fact>
+            ) : hasBot && (
+              <Fact label={t('cdr.totalTokens')}>{t('cdr.tokenUsageUnavailable')}</Fact>
+            )}
           </dl>
           {cdr.userData && Object.keys(cdr.userData).length > 0 && (
             <>

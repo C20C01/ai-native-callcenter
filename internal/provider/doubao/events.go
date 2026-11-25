@@ -274,6 +274,13 @@ func (s *Session) onWireResponseDone(event *wireEvent) {
 		// Counted when it arrives, whichever turn is current by then: the
 		// quota counts tokens per minute, not per turn.
 		s.quota.Spent(usage.InputTokens, usage.OutputTokens, usage.TotalTokens)
+		input, output := int64(max(usage.InputTokens, 0)), int64(max(usage.OutputTokens, 0))
+		s.mu.Lock()
+		s.usage.InputTokens += input
+		s.usage.OutputTokens += output
+		s.usage.TotalTokens += max(int64(usage.TotalTokens), input+output)
+		s.usageReported = true
+		s.mu.Unlock()
 	}
 	if !s.isTurnOpen.Load() {
 		return

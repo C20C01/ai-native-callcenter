@@ -491,6 +491,8 @@
     "unknownNumber": "Unknown",
     "hangupCause": "Hangup cause",
     "botTime": "Bot time",
+    "totalTokens": "Total AI tokens",
+    "tokenUsageUnavailable": "Not recorded",
     "waitTime": "Queue wait",
     "talkTime": "Talk time",
     "billTime": "Billable",

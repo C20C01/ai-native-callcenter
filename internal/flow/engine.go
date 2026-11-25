@@ -97,6 +97,15 @@ func (e *Engine) Lang() string { return e.lang }
 // NodeID is the current phase.
 func (e *Engine) NodeID() string { return e.current.id }
 
+// NoInputTimeoutSec returns the current phase's timeout, or zero to use the
+// deployment default when neither the phase nor the flow specifies one.
+func (e *Engine) NoInputTimeoutSec() int {
+	if seconds := cmp.Or(e.current.NoInputTimeoutSec, e.spec.Global.NoInputTimeoutSec); seconds != nil {
+		return *seconds
+	}
+	return 0
+}
+
 // IsTerminal reports whether the conversation has reached a phase it does not
 // leave.
 func (e *Engine) IsTerminal() bool { return e.current.IsTerminal }

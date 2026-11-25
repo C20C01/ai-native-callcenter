@@ -51,6 +51,7 @@ A revision stored before this check existed may still carry such a key. It keeps
 | Field | Meaning |
 | --- | --- |
 | `persona` | Required. The character the model adopts. Part of the standing instructions on every turn. |
+| `noInputTimeoutSec` | Optional integer from 1 to 60. Default silence wait for phases that set no override. Omit it to inherit the deployment's `AICC_BOT_NO_INPUT_TIMEOUT`. |
 | `rules` | Standing rules, one string each (or a per-language list). Rendered as a bullet list after the persona. |
 | `voice` | The bot's voice, versioned with the flow. Empty uses the provider's default. |
 | `temperature` | Sampling temperature, `0 <= t < 2`. Providers without the setting ignore it. |
@@ -70,6 +71,7 @@ A revision stored before this check existed may still carry such a key. It keeps
 | Field | Meaning |
 | --- | --- |
 | `instruction` | Required. What the model is trying to accomplish now. A brief the model writes from. May reference `{slots.name}`. |
+| `noInputTimeoutSec` | Optional integer from 1 to 60. Overrides the flow's wait for silence in this phase. |
 | `announce` | Optional. A line spoken **as written** on entering the phase, also rendered with `{slots.name}`. |
 | `tools` | The allowlist for this phase. `"*"` allows every tool. Empty allows only `alwaysAllowedTools`. |
 | `transitions` | Rules that move the call out of this phase (2.5). |
@@ -521,7 +523,7 @@ An HTTP tool is bounded by its `timeoutMs` (5 seconds by default, 10 at most) an
 
 2. **Call back.** When the work cannot finish during the call, tell the caller they will be called back and use `take_message`, which records an open callback an agent works later. Say so in the phase instruction, and offer the same when a tool fails twice.
 
-The wait line (2.4.2) covers a tool that runs past a second; it is a bridge over a few seconds, not a reason to write a slow tool. Do not rely on the caller waiting through silence. `NO_INPUT` fires after the dead-air timeout (`AICC_BOT_NO_INPUT_TIMEOUT`, 8 seconds by default), and `maxDurationSec` (5.4) still runs.
+The wait line (2.4.2) covers a tool that runs past a second; it is a bridge over a few seconds, not a reason to write a slow tool. Do not rely on the caller waiting through silence. `NO_INPUT` fires after the phase's `noInputTimeoutSec`, the flow default, or `AICC_BOT_NO_INPUT_TIMEOUT` (8 seconds by default), in that order. The wait starts when the caller has heard the bot's last line; this setting does not change the audio end-of-speech or HTTP tool timeouts. `maxDurationSec` (5.4) still runs.
 
 ### 4.4 Risky operations
 
@@ -681,6 +683,7 @@ A model-spoken goodbye followed by `hangup` is unreliable ("say the closing line
 The engine cannot see a caller's decline, only tool results and silence, so three guards back the rule up. All go to `global.closingTarget`, a terminal phase with its own `announce`:
 
 - **Silence.** In a phase where no authored rule can fire on `NO_INPUT`, three consecutive silences move the call to `closingTarget`. A rule you wrote that can fire on `NO_INPUT` in that phase, however it is conditioned, switches this default off for the phase. A caller turn the engine dropped that was transcribed with words is not a silence and is not counted (issue [#448](https://github.com/rasonyang/ai-native-callcenter/issues/448)).
+  For example, set `global.noInputTimeoutSec` to `5` for an outbound flow and `nodes.greet.noInputTimeoutSec` to `3`. A `NO_INPUT` transition from `greet` can play a new line in the next phase. The caller then gets five seconds after hearing that line if the new phase inherits the flow default.
 - **Tool-less replies.** `maxTurnsWithoutTool` bounds replies in one phase that follow the caller speaking and make no tool call. When the count exceeds it, the call moves to `closingTarget` after the caller has heard the reply. It resets on a tool call and on any phase change. Set it above the longest tool-less stretch any phase is meant to hold; the seeded flows use 10.
 - **A goodbye with no hangup.** If the model said goodbye in words and made no tool call, its goodbye is the goodbye (issue [#453](https://github.com/rasonyang/ai-native-callcenter/issues/453), after [#147](https://github.com/rasonyang/ai-native-callcenter/issues/147)). That includes a goodbye said in reply to a tool result, whether the tool succeeded or was refused (issue [#630](https://github.com/rasonyang/ai-native-callcenter/issues/630)): only an ending (a `hangup` or another ending tool call in the same reply, or an ending already under way) makes a goodbye one the call is not left on. A goodbye the caller heard to its end, followed by 2 s of caller silence, ends the call; a second such goodbye in a row (no tool call and no other bot turn between them) ends it as soon as it has played, whatever the caller said in between. The caller speaking inside the 2 s, or talking over a goodbye, cancels the rule and the conversation goes on. The call moves to `closingTarget` for the final node and the record, but the target's `announce` is not said and the model is not asked for another goodbye: the caller has just heard one. A flow with no `closingTarget`, a terminal phase without an `announce`, a campaign call and doubao (whose terminal `announce` is otherwise required) are hung up the same way. The 8 s dead-air timer remains as the fallback for what the 2 s did not catch and ends the call the same way. It does not apply to an armed ending or a handover in progress, nor when the caller spoke after the goodbye and the engine dropped their turn with words in it (the model answers them instead, issue [#448](https://github.com/rasonyang/ai-native-callcenter/issues/448)). A goodbye is recognised from the model's words (`FAREWELL` in `internal/aicall/claims.go`): "再见", "祝您…愉快", "我就先不打扰您了", "那就先这样", "I'll let you go", "that's all from me" and the like; a phrase that carries on ("不打扰您的话，我再确认一下", "before I let you go, …", or a goodbye followed by "…，不过先确认一下" / "…, but first …") is not one, and neither is a turn that ends in a question ("感谢您的配合。请问还有其他问题吗？"): the caller is expected to answer, so the call is not hung up on.
 

@@ -184,6 +184,8 @@ type Transition struct {
 
 // Node is one phase of a conversation.
 type Node struct {
+	// NoInputTimeoutSec overrides the flow's silence timeout in this phase.
+	NoInputTimeoutSec *int `json:"noInputTimeoutSec,omitempty"`
 	// Instruction is what the model should be doing in this phase. It may
 	// reference collected values as {slots.name}.
 	Instruction Text `json:"instruction"`
@@ -488,6 +490,8 @@ func (t Tool) Name() string { return t.name }
 
 // Global is what applies across every phase.
 type Global struct {
+	// NoInputTimeoutSec is the flow's silence timeout, unless a phase overrides it.
+	NoInputTimeoutSec *int `json:"noInputTimeoutSec,omitempty"`
 	// Persona and Rules become the model's standing instructions.
 	Persona Text     `json:"persona"`
 	Rules   TextList `json:"rules,omitempty"`

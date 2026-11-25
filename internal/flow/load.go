@@ -116,6 +116,12 @@ func (s *Spec) validate() error {
 	report := func(format string, args ...any) {
 		problems = append(problems, fmt.Sprintf(format, args...))
 	}
+	checkNoInputTimeout := func(where string, seconds *int) {
+		if seconds != nil && (*seconds < 1 || *seconds > 60) {
+			report("%s.noInputTimeoutSec is %d; it must be an integer from 1 to 60 seconds, or omitted to inherit", where, *seconds)
+		}
+	}
+	checkNoInputTimeout("global", s.Global.NoInputTimeoutSec)
 
 	if s.ID == "" {
 		report("the flow has no id")
@@ -177,6 +183,7 @@ func (s *Spec) validate() error {
 	s.validateTransitions("global", s.Global.Transitions, &problems)
 
 	for id, node := range s.Nodes {
+		checkNoInputTimeout(fmt.Sprintf("phase %q", id), node.NoInputTimeoutSec)
 		if node.Instruction.IsEmpty() {
 			report("phase %q has no instruction", id)
 		}

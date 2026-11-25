@@ -109,6 +109,9 @@ type Session struct {
 	// quota is this session's side of the provider's quota
 	// (provider/quota.go); its request id is the upgrade's X-Tt-Logid.
 	quota provider.Quota
+	// Guarded by mu. The provider sends usage independently of audio completion.
+	usage         provider.TokenUsage
+	usageReported bool
 
 	// ready closes when the provider has created the session, which is the one
 	// thing that must happen before anything else may be sent.
@@ -666,6 +669,13 @@ func (s *Session) Stats() Stats {
 		return Stats{}
 	}
 	return s.pacer.statistics()
+}
+
+// TokenUsage returns a snapshot of the usage frames received for this session.
+func (s *Session) TokenUsage() (provider.TokenUsage, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.usage, s.usageReported
 }
 
 //

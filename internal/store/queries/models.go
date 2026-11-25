@@ -66,6 +66,14 @@ type AuditLog struct {
 	AgentID     *uuid.UUID         `json:"agentId"`
 }
 
+type CallTokenUsage struct {
+	CallID       uuid.UUID `json:"callId"`
+	Provider     string    `json:"provider"`
+	InputTokens  int64     `json:"inputTokens"`
+	OutputTokens int64     `json:"outputTokens"`
+	TotalTokens  int64     `json:"totalTokens"`
+}
+
 type CallTranscription struct {
 	CallID        uuid.UUID          `json:"callId"`
 	RecordingID   uuid.UUID          `json:"recordingId"`

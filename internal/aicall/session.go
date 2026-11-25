@@ -7,6 +7,7 @@
 package aicall
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -436,6 +437,11 @@ type Session struct {
 	// fired and no turn followed (RewatchDeadAir). Buffered to one and sent to
 	// without blocking; only the watcher reads it, so a timer is never doubled.
 	rearm chan struct{}
+
+	// A phase may override the silence timer while the caller has the floor.
+	// Both fields are protected by mu.
+	noInputTimeout time.Duration
+	noInputChanged chan struct{}
 	// afterPlaybackDone, set only by tests, runs right after PLAYBACK_DONE is
 	// published and before the dead-air watch starts.
 	afterPlaybackDone func()
@@ -512,25 +518,26 @@ func New(leg Leg, model provider.VoiceSession, profile provider.Profile,
 		turns, _ = model.(provider.CallerTurnController)
 	}
 	return &Session{
-		leg:           leg,
-		model:         model,
-		quiet:         quiet,
-		turns:         turns,
-		log:           log,
-		providerName:  profile.Name,
-		cfg:           cfg,
-		uplink:        uplink,
-		uplinkSilence: uplinkSilenceFrame(input),
-		uplinkNow:     time.Now,
-		downlink:      downlink,
-		framer:        newFramer(law),
-		playBuffer:    make([]byte, 0, 8*media.FrameSamples),
-		events:        make(chan Event, 128),
-		playbackDone:  make(chan playbackMarker, 8),
-		rearm:         make(chan struct{}, 1),
-		done:          make(chan struct{}),
-		pumpStop:      make(chan struct{}),
-		listenEnded:   make(chan struct{}),
+		leg:            leg,
+		model:          model,
+		quiet:          quiet,
+		turns:          turns,
+		log:            log,
+		providerName:   profile.Name,
+		cfg:            cfg,
+		uplink:         uplink,
+		uplinkSilence:  uplinkSilenceFrame(input),
+		uplinkNow:      time.Now,
+		downlink:       downlink,
+		framer:         newFramer(law),
+		playBuffer:     make([]byte, 0, 8*media.FrameSamples),
+		events:         make(chan Event, 128),
+		playbackDone:   make(chan playbackMarker, 8),
+		rearm:          make(chan struct{}, 1),
+		noInputChanged: make(chan struct{}),
+		done:           make(chan struct{}),
+		pumpStop:       make(chan struct{}),
+		listenEnded:    make(chan struct{}),
 	}, nil
 }
 
@@ -546,16 +553,23 @@ func (s *Session) bargeGuard() time.Duration {
 	}
 }
 
-// noInputAfter is how long a silent caller counts as dead air; zero disables.
-func (s *Session) noInputAfter() time.Duration {
-	switch {
-	case s.cfg.NoInput < 0:
-		return 0
-	case s.cfg.NoInput == 0:
-		return defaultNoInput
-	default:
-		return s.cfg.NoInput
+// setNoInputTimeout changes the phase override; zero inherits the deployment.
+func (s *Session) setNoInputTimeout(timeout time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.noInputTimeout == timeout {
+		return
 	}
+	s.noInputTimeout = timeout
+	close(s.noInputChanged)
+	s.noInputChanged = make(chan struct{})
+}
+
+func (s *Session) noInputWatch() (time.Duration, <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	timeout := cmp.Or(s.noInputTimeout, s.cfg.NoInput, defaultNoInput)
+	return timeout, s.noInputChanged
 }
 
 // Events yields what happened on the call. The stream ends with a single ENDED
@@ -1996,32 +2010,40 @@ func (s *Session) awaitDrained(generation uint64) (uint64, bool) {
 //
 // The last result says the watch fired and reported NO_INPUT.
 func (s *Session) awaitCallerOrDeadAir(generation uint64) (playbackMarker, bool, bool) {
-	timeout := s.noInputAfter()
-	if timeout <= 0 {
-		return playbackMarker{}, false, false
-	}
-
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
-	select {
-	case <-s.done:
-	case marker := <-s.playbackDone:
-		return marker, true, false
-	case <-timer.C:
-		// A stale timer recognises itself rather than being stopped, which
-		// removes the race between cancelling and firing entirely.
-		if !s.isCurrentIdle(generation) {
+	startedAt := time.Now()
+	for {
+		timeout, changed := s.noInputWatch()
+		if timeout <= 0 {
 			return playbackMarker{}, false, false
 		}
-		s.log.Info("dead air", "afterMs", timeout.Milliseconds())
-		// The application is about to prompt a caller whose last turn the
-		// engine never answered: that wait is not latency.
-		words, isUnanswered := s.stepIn(turnUnansweredNoInput)
-		s.emit(Event{Type: EventTypeNoInput, IsCallerUnanswered: isUnanswered, Text: words})
-		return playbackMarker{}, false, true
+
+		timer := time.NewTimer(time.Until(startedAt.Add(timeout)))
+		select {
+		case <-s.done:
+			timer.Stop()
+			return playbackMarker{}, false, false
+		case marker := <-s.playbackDone:
+			timer.Stop()
+			return marker, true, false
+		case <-changed:
+			timer.Stop()
+		case <-timer.C:
+			// A phase change and the old timer can become ready together.
+			// Recalculate that deadline, still from the end of the same line.
+			if _, current := s.noInputWatch(); current != changed {
+				continue
+			}
+			if !s.isCurrentIdle(generation) {
+				return playbackMarker{}, false, false
+			}
+			s.log.Info("dead air", "afterMs", timeout.Milliseconds())
+			// The application is about to prompt a caller whose last turn the
+			// engine never answered: that wait is not latency.
+			words, isUnanswered := s.stepIn(turnUnansweredNoInput)
+			s.emit(Event{Type: EventTypeNoInput, IsCallerUnanswered: isUnanswered, Text: words})
+			return playbackMarker{}, false, true
+		}
 	}
-	return playbackMarker{}, false, false
 }
 
 // cancelDeadAirWatch invalidates any timer waiting on the caller. It touches
